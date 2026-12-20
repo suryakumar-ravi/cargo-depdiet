@@ -64,7 +64,14 @@ fn duplicates(packages: &Graph) -> BTreeMap<&str, BTreeSet<&str>> {
     versions
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("cargo-diet: {e}");
+        std::process::exit(1)
+    }
+}
+
+fn run() -> Result<()> {
     let mut args = env::args().skip(1).peekable();
     if args.peek().is_some_and(|s| s == "diet") {
         args.next();
@@ -75,13 +82,26 @@ fn main() -> Result<()> {
         args.next();
     }
     let path = args.next().unwrap_or_else(|| ".".into());
-    if path == "--help" {
+    if path == "--help" || path == "-h" {
         println!(
-            "cargo diet [--verify|--bench] [directory]   Report offline Cargo tree including dev dependencies"
+            "cargo diet [--verify|--bench] [directory]
+
+Default    Count packages and duplicate versions in the locked host graph.
+--verify   Check targets and run tests for edits that shrink the graph.
+--bench    Also time four pairs of clean test builds per passing edit.
+
+Run cargo fetch in the target project first. Use only trusted projects.
+Trials execute project code in a temporary copy. Review feature changes manually."
         );
         return Ok(());
     }
+    if path.starts_with('-') {
+        return Err(format!("unknown option {path}, see --help").into());
+    }
     let dir = Path::new(&path);
+    if !dir.join("Cargo.toml").is_file() {
+        return Err(format!("no Cargo.toml in {path}").into());
+    }
     if args.next().is_some() {
         return Err("unexpected argument".into());
     }
