@@ -1,3 +1,4 @@
+mod trial;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -10,7 +11,11 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type Graph = BTreeSet<String>;
 
 fn cargo(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("cargo").current_dir(dir).args(args).output()?;
+    let out = Command::new("cargo")
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .current_dir(dir)
+        .args(args)
+        .output()?;
     if !out.status.success() {
         return Err(format!(
             "cargo {} failed\n{}",
@@ -22,20 +27,21 @@ fn cargo(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
-fn graph(dir: &Path) -> Result<Graph> {
-    let tree = cargo(
-        dir,
-        &[
-            "tree",
-            "--offline",
-            "--prefix",
-            "none",
-            "--format",
-            "{p}",
-            "-e",
-            "normal,build,dev",
-        ],
-    )?;
+fn graph(dir: &Path, locked: bool) -> Result<Graph> {
+    let mut args = vec![
+        "tree",
+        "--offline",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+        "-e",
+        "normal,build,dev",
+    ];
+    if locked {
+        args.push("--locked");
+    }
+    let tree = cargo(dir, &args)?;
     Ok(tree
         .lines()
         .filter(|s| s.contains(" v"))
@@ -63,13 +69,25 @@ fn main() -> Result<()> {
     if args.peek().is_some_and(|s| s == "diet") {
         args.next();
     }
+    let verify = args.peek().is_some_and(|s| s == "--verify");
+    if verify {
+        args.next();
+    }
     let path = args.next().unwrap_or_else(|| ".".into());
     if path == "--help" {
-        println!("cargo diet [directory]   Report offline Cargo tree including dev dependencies");
+        println!(
+            "cargo diet [--verify] [directory]   Report offline Cargo tree including dev dependencies"
+        );
         return Ok(());
     }
     let dir = Path::new(&path);
-    let packages = graph(dir)?;
+    if args.next().is_some() {
+        return Err("unexpected argument".into());
+    }
+    if verify {
+        return trial::run(dir);
+    }
+    let packages = graph(dir, true)?;
     println!("{} active packages including root", packages.len());
     for (name, versions) in duplicates(&packages) {
         println!(
