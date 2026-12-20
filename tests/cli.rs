@@ -216,3 +216,29 @@ fn external_dependencies_are_rejected() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("outside the workspace"));
 }
+
+#[test]
+fn release_profile_reports_binaries_and_timings() {
+    let tmp = tempfile::tempdir().unwrap();
+    package(tmp.path(), "cli_fixture", "", "");
+    fs::write(tmp.path().join("src/main.rs"), "fn main(){}").unwrap();
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let out = invoke(tmp.path(), &["--json", "--profile"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["event"], "profile");
+    assert!(report["binaries"][0]["bytes"].as_u64().unwrap() > 0);
+    assert!(!report["units"].as_array().unwrap().is_empty());
+    assert!(!tmp.path().join("target").exists());
+}

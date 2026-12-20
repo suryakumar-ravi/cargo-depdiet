@@ -1,3 +1,4 @@
+mod profile;
 mod project;
 mod scan;
 mod trial;
@@ -132,18 +133,19 @@ fn run() -> Result<()> {
                 json = true;
                 continue;
             }
-            "--verify" | "--bench" => {
+            "--verify" | "--bench" | "--profile" => {
                 if mode.replace(arg).is_some() {
-                    return Err("choose one of --verify or --bench".into());
+                    return Err("choose one operation".into());
                 }
                 continue;
             }
             "-h" | "--help" => {
                 println!(
-                    "cargo depdiet [--verify | --bench] [--json] [--] [directory]
+                    "cargo depdiet [--verify | --bench | --profile] [--json] [--] [directory]
 
 Default    Rank direct branches and surface features and alternatives to review.
 --verify   Check targets and run tests for edits that shrink the graph.
+--profile  Time a clean release build and measure executable sizes.
 --bench    Also time four pairs of clean test builds per passing edit.
 --json     Emit one JSON object per line.
 -V         Print version.
@@ -168,6 +170,9 @@ Trials execute project code in temporary copies. Review feature changes manually
         return Err(format!("no Cargo.toml in {path}").into());
     }
     if let Some(mode) = mode {
+        if mode == "--profile" {
+            return profile::run(dir, json);
+        }
         return trial::run(dir, mode == "--bench", json);
     }
     scan::run(dir, json)
