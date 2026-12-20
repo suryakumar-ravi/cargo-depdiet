@@ -242,3 +242,73 @@ fn release_profile_reports_binaries_and_timings() {
     assert!(!report["units"].as_array().unwrap().is_empty());
     assert!(!tmp.path().join("target").exists());
 }
+
+#[test]
+fn selected_fix_requires_clean_git_and_can_be_rolled_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    package(&root.join("extra"), "extra", "", "");
+    package(root, "demo", "[dependencies]\nextra={path='extra'}", "");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    git(&["init", "-q"]);
+    git(&["config", "core.autocrlf", "false"]);
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "Fixture",
+    ]);
+    let before = fs::read(root.join("Cargo.lock")).unwrap();
+    let flag = "--fix=Cargo.toml:remove:dependencies.extra";
+    fs::write(root.join("untracked"), "keep me").unwrap();
+    assert!(!invoke(root, &[flag]).status.success());
+    fs::remove_file(root.join("untracked")).unwrap();
+    let result = invoke(root, &[flag]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        !fs::read_to_string(root.join("Cargo.toml"))
+            .unwrap()
+            .contains("extra=")
+    );
+    assert_ne!(fs::read(root.join("Cargo.lock")).unwrap(), before);
+    let back = invoke(root, &["--rollback"]);
+    assert!(
+        back.status.success(),
+        "{}",
+        String::from_utf8_lossy(&back.stderr)
+    );
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), before);
+    assert!(git(&["status", "--porcelain"]).is_empty());
+    assert!(!invoke(root, &["--rollback"]).status.success());
+    assert!(!invoke(root, &["--fix=bad"]).status.success());
+}

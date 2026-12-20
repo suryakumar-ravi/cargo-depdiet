@@ -58,7 +58,7 @@ fn validate(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
+pub fn run(source: &Path, bench: bool, json: bool, fix: Option<&str>) -> Result<()> {
     let files = manifests(source)?;
     let pristine = snapshot(source)?;
     let root = pristine.path();
@@ -79,12 +79,24 @@ pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
     for relative in files {
         let doc = fs::read_to_string(root.join(&relative))?.parse::<DocumentMut>()?;
         for (label, toml) in candidates(&doc) {
+            let id = format!(
+                "{}:{}",
+                relative
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                label
+                    .replace("disable defaults ", "defaults:")
+                    .replace("remove ", "remove:")
+            );
+            if fix.is_some_and(|s| s != id) {
+                continue;
+            }
             tried += 1;
             let emit = |status: &str, detail: serde_json::Value| {
                 if json {
                     println!(
                         "{}",
-                        json!({"event":"trial","manifest":relative,"edit":label,"status":status,"detail":detail})
+                        json!({"event":"trial","id":id,"manifest":relative,"edit":label,"status":status,"detail":detail})
                     );
                 }
             };
@@ -109,6 +121,7 @@ pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
                 }
                 continue;
             }
+            let lock = fs::read(dir.join("Cargo.lock"))?;
             match validate(dir) {
                 Ok(()) => {
                     passed += 1;
@@ -122,6 +135,18 @@ pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
                             removed.join(", ")
                         );
                     }
+                    if fix.is_some() {
+                        crate::fix::install(source, root, &relative, &toml, &lock)?;
+                        if json {
+                            println!("{}", json!({"event":"applied","id":id}));
+                        } else {
+                            println!(
+                                "Applied one patch. Review git diff or run cargo depdiet --rollback."
+                            );
+                        }
+                    } else if !json {
+                        println!("    Apply with --fix={id}");
+                    }
                     if bench {
                         benchmark(root, &relative, &toml, json, &label)?;
                     }
@@ -134,6 +159,9 @@ pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
                 }
             }
         }
+    }
+    if fix.is_some() && passed == 0 {
+        return Err("selected edit was not found or did not pass verification".into());
     }
     if json {
         println!(

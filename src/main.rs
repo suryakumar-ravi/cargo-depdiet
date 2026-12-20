@@ -1,3 +1,4 @@
+mod fix;
 mod profile;
 mod project;
 mod scan;
@@ -133,7 +134,10 @@ fn run() -> Result<()> {
                 json = true;
                 continue;
             }
-            "--verify" | "--bench" | "--profile" => {
+            "--fix" => return Err("select one passing edit with --fix=ID from --verify".into()),
+            s if matches!(s, "--verify" | "--bench" | "--profile" | "--rollback")
+                || s.starts_with("--fix=") =>
+            {
                 if mode.replace(arg).is_some() {
                     return Err("choose one operation".into());
                 }
@@ -141,10 +145,12 @@ fn run() -> Result<()> {
             }
             "-h" | "--help" => {
                 println!(
-                    "cargo depdiet [--verify | --bench | --profile] [--json] [--] [directory]
+                    "cargo depdiet [--verify | --bench | --profile | --fix=ID | --rollback] [--json] [--] [directory]
 
 Default    Rank direct branches and surface features and alternatives to review.
 --verify   Check targets and run tests for edits that shrink the graph.
+--fix=ID   Recheck and apply one selected edit in a clean Git checkout.
+--rollback Reverse the last uncommitted DepDiet patch at current HEAD.
 --profile  Time a clean release build and measure executable sizes.
 --bench    Also time four pairs of clean test builds per passing edit.
 --json     Emit one JSON object per line.
@@ -173,7 +179,21 @@ Trials execute project code in temporary copies. Review feature changes manually
         if mode == "--profile" {
             return profile::run(dir, json);
         }
-        return trial::run(dir, mode == "--bench", json);
+        if mode == "--rollback" {
+            fix::rollback(dir)?;
+            if json {
+                println!("{}", serde_json::json!({"event":"rollback"}));
+            } else {
+                println!("Rolled back DepDiet patch");
+            }
+            return Ok(());
+        }
+        let fix = mode.strip_prefix("--fix=");
+        if fix.is_some() {
+            fix::check(dir)?;
+        }
+        trial::run(dir, mode == "--bench", json, fix)?;
+        return Ok(());
     }
     scan::run(dir, json)
 }
