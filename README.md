@@ -1,14 +1,18 @@
 # DepDiet
 
-Run `cargo depdiet` to find dependency changes that shrink a Rust project’s build graph and pass its checks. Publishing is disabled for this prototype.
+Run `cargo depdiet` to find dependency changes that shrink a Rust project’s build graph and pass its checks.
+
+## Install
+
+Use a recent stable Rust toolchain.
+
+```sh
+cargo install cargo-depdiet --locked
+```
 
 ## Run
 
-With a recent stable Rust toolchain, run these commands from this repository. This keeps the command local to the current shell and avoids replacing another Cargo extension.
-
 ```sh
-cargo build --locked
-export PATH="$PWD/target/debug:$PATH"
 cd /path/to/trusted/project
 cargo fetch
 cargo depdiet
@@ -36,5 +40,4 @@ criterion = { version = "0.5", default-features = false }
 
 Verification supports standalone packages. Workspace manifests, sibling path dependencies outside the copy, optional dependencies, and platform-specific sections are outside the edit search. Mutually exclusive features or nightly benchmarks can block the baseline. Benchmark binaries are type-checked but their workloads are not run. Dependency counts do not measure binary size. The tool never applies edits to the original manifest.
 
-See [measured results](RESULTS.md). Run `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings` for development.
-
+See [measured results](https://github.com/suryakumar-ravi/cargo-depdiet/blob/master/RESULTS.md). Run `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings` for development.
