@@ -2,7 +2,13 @@
 name = "cargo-depdiet"
 version = "0.1.0"
 edition = "2024"
-publish = false
+description = "Test dependency reductions and measure their impact on clean Rust builds"
+license = "MIT"
+repository = "https://github.com/suryakumar-ravi/cargo-depdiet"
+readme = "README.md"
+keywords = ["cargo", "dependencies", "build-time", "benchmark", "cli"]
+categories = ["development-tools::cargo-plugins", "command-line-utilities"]
+include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "RESULTS.md"]
 
 [dependencies]
 tempfile = "3.27.0"
