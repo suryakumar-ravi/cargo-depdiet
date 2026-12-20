@@ -1,6 +1,7 @@
 mod project;
+mod scan;
 mod trial;
-use serde_json::json;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -141,7 +142,7 @@ fn run() -> Result<()> {
                 println!(
                     "cargo depdiet [--verify | --bench] [--json] [--] [directory]
 
-Default    Count packages and duplicate versions in the locked workspace graph.
+Default    Rank direct branches and surface features and alternatives to review.
 --verify   Check targets and run tests for edits that shrink the graph.
 --bench    Also time four pairs of clean test builds per passing edit.
 --json     Emit one JSON object per line.
@@ -169,25 +170,7 @@ Trials execute project code in temporary copies. Review feature changes manually
     if let Some(mode) = mode {
         return trial::run(dir, mode == "--bench", json);
     }
-    let packages = graph(dir, true)?;
-    if json {
-        println!(
-            "{}",
-            json!({"event":"graph","packages":packages,"duplicates":duplicates(&packages)})
-        );
-        return Ok(());
-    }
-    println!(
-        "{} active packages including workspace members",
-        packages.len()
-    );
-    for (name, versions) in duplicates(&packages) {
-        println!(
-            "duplicate {name}: {}",
-            versions.into_iter().collect::<Vec<_>>().join(", ")
-        );
-    }
-    Ok(())
+    scan::run(dir, json)
 }
 
 #[test]
