@@ -155,3 +155,64 @@ fn emits_parseable_json_lines() {
     assert_eq!(lines[1]["tried"], 0);
     assert_eq!(lines[1]["event"], "summary");
 }
+
+#[test]
+fn bench_only_times_verified_reductions_and_preserves_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    package(&root.join("leaf"), "leaf", "", "");
+    package(
+        &root.join("middle"),
+        "middle",
+        "[features]\ndefault=['dep:leaf']\n[dependencies]\nleaf={path='../leaf', optional=true}",
+        "pub fn run(){}",
+    );
+    package(
+        root,
+        "demo",
+        "[dependencies]\nmiddle={path='middle'}",
+        "pub fn call(){middle::run()}",
+    );
+    let lock = Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(lock.status.success());
+    let original = fs::read(root.join("Cargo.lock")).unwrap();
+    let output = invoke(root, &["--json", "--bench"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let records: Vec<serde_json::Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(records[1]["status"], "rejected");
+    assert_eq!(records[2]["status"], "passed");
+    assert_eq!(records[2]["detail"]["remaining"], 2);
+    assert_eq!(records[3]["event"], "benchmark");
+    for field in ["before_seconds", "after_seconds"] {
+        assert_eq!(records[3][field].as_array().unwrap().len(), 4);
+    }
+    assert_eq!(records[4]["passed"], 1);
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), original);
+}
+
+#[test]
+fn external_dependencies_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    package(&tmp.path().join("outside"), "outside", "", "");
+    let dir = tmp.path().join("inside");
+    package(
+        &dir,
+        "inside",
+        "[dependencies]\noutside={ path='../outside' }",
+        "",
+    );
+    let out = invoke(&dir, &["--verify"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("outside the workspace"));
+}
