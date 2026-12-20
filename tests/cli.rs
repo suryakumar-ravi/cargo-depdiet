@@ -35,14 +35,87 @@ fn verifies_edits_without_writing_to_input() {
     );
     let report = String::from_utf8(out.stdout).unwrap();
     assert!(
-        report.contains("reject remove dependencies.needed"),
+        report.contains("reject Cargo.toml: remove dependencies.needed"),
         "{report}"
     );
     assert!(
-        report.contains("PASS remove dependencies.extra: 3 -> 2"),
+        report.contains("PASS Cargo.toml: remove dependencies.extra: 3 -> 2"),
         "{report}"
     );
     assert_eq!(fs::read(dir.join("Cargo.toml")).unwrap(), before);
     assert!(!dir.join("Cargo.lock").exists());
     assert!(!dir.join("target").exists());
+}
+
+fn invoke(root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-depdiet"))
+        .args(args)
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn workspace_trials_start_pristine_and_cover_nondefault_members() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['a','b']\nexclude=['unused']\nresolver='2'\ndefault-members=['a']\n",
+    )
+    .unwrap();
+    package(&root.join("a"), "first", "", "");
+    package(&root.join("unused"), "unused", "", "");
+    package(
+        &root.join("b"),
+        "second",
+        "[dependencies]\nunused={path='../unused'}",
+        r#"#[test] fn fresh(){let p=std::path::Path::new("marker");assert!(!p.exists());std::fs::write(p,"ok").unwrap();}"#,
+    );
+    let out = invoke(root, &["--verify"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = String::from_utf8(out.stdout).unwrap().replace('\\', "/");
+    assert!(
+        report.contains("PASS b/Cargo.toml: remove dependencies.unused: 3 -> 2"),
+        "{report}"
+    );
+    assert!(!root.join("b/marker").exists());
+    assert!(!root.join("Cargo.lock").exists());
+    let child = invoke(&root.join("b"), &["--verify"]);
+    assert!(!child.status.success());
+    assert!(String::from_utf8_lossy(&child.stderr).contains("workspace root"));
+}
+
+#[test]
+fn failing_baseline_stops_trials() {
+    let tmp = tempfile::tempdir().unwrap();
+    package(
+        tmp.path(),
+        "bad",
+        "",
+        "compile_error!(\"baseline sentinel\");",
+    );
+    let out = invoke(tmp.path(), &["--verify"]);
+    assert!(!out.status.success());
+    let msg = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        msg.contains("baseline failed") && msg.contains("baseline sentinel"),
+        "{msg}"
+    );
+    assert!(out.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    package(tmp.path(), "demo", "", "");
+    std::os::unix::fs::symlink("src", tmp.path().join("alias")).unwrap();
+    let out = invoke(tmp.path(), &["--verify"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("symbolic link"));
 }

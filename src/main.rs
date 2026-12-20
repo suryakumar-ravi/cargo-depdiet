@@ -1,3 +1,4 @@
+mod project;
 mod trial;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,15 +13,18 @@ type Graph = BTreeSet<String>;
 
 fn cargo(dir: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("cargo")
-        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("CARGO_TARGET_DIR", dir.canonicalize()?.join("target"))
+        .env("CARGO_TERM_COLOR", "never")
+        .env_remove("CARGO_REGISTRY_TOKEN")
         .current_dir(dir)
         .args(args)
         .output()?;
     if !out.status.success() {
         return Err(format!(
-            "cargo {} failed\n{}",
+            "cargo {} failed\n{}\n{}",
             args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
         )
         .into());
     }
@@ -30,6 +34,7 @@ fn cargo(dir: &Path, args: &[&str]) -> Result<String> {
 fn graph(dir: &Path, locked: bool) -> Result<Graph> {
     let mut args = vec![
         "tree",
+        "--workspace",
         "--offline",
         "--prefix",
         "none",
@@ -42,11 +47,17 @@ fn graph(dir: &Path, locked: bool) -> Result<Graph> {
         args.push("--locked");
     }
     let tree = cargo(dir, &args)?;
-    Ok(tree
+    let root = dir.canonicalize()?;
+    let prefix = format!("({}", root.display());
+    let packages: Graph = tree
         .lines()
         .filter(|s| s.contains(" v"))
-        .map(|s| s.trim_end_matches(" (*)").to_owned())
-        .collect())
+        .map(|s| s.trim_end_matches(" (*)").replace(&prefix, "(."))
+        .collect();
+    if packages.is_empty() {
+        return Err("Cargo returned an empty package graph".into());
+    }
+    Ok(packages)
 }
 
 fn duplicates(packages: &Graph) -> BTreeMap<&str, BTreeSet<&str>> {
@@ -109,7 +120,10 @@ Trials execute project code in a temporary copy. Review feature changes manually
         return trial::run(dir, bench);
     }
     let packages = graph(dir, true)?;
-    println!("{} active packages including root", packages.len());
+    println!(
+        "{} active packages including workspace members",
+        packages.len()
+    );
     for (name, versions) in duplicates(&packages) {
         println!(
             "duplicate {name}: {}",

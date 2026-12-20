@@ -2,25 +2,7 @@ use crate::{Result, cargo, graph};
 use std::{fs, path::Path};
 use toml_edit::{DocumentMut, InlineTable, Item, value};
 
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    for entry in fs::read_dir(from)? {
-        let e = entry?;
-        let name = e.file_name();
-        if name == "target" || name == ".git" {
-            continue;
-        }
-        let out = to.join(name);
-        if e.file_type()?.is_dir() {
-            fs::create_dir(&out)?;
-            copy_tree(&e.path(), &out)?;
-        } else if e.file_type()?.is_file() {
-            fs::copy(e.path(), out)?;
-        } else {
-            return Err(format!("unsupported file: {}", e.path().display()).into());
-        }
-    }
-    Ok(())
-}
+use crate::project::{manifests, snapshot};
 
 fn disable_defaults(item: &mut Item) {
     if let Some(version) = item.as_str() {
@@ -63,98 +45,97 @@ fn candidates(doc: &DocumentMut) -> Vec<(String, String)> {
 }
 
 fn validate(dir: &Path) -> Result<()> {
-    cargo(
-        dir,
-        &["check", "--offline", "--all-targets", "--all-features"],
-    )?;
-    cargo(dir, &["test", "--offline"])?;
+    for flags in [
+        &["--workspace", "--all-targets"][..],
+        &["--workspace", "--all-targets", "--all-features"][..],
+    ] {
+        let mut args = vec!["check", "--offline", "--locked"];
+        args.extend(flags);
+        cargo(dir, &args)?;
+    }
+    cargo(dir, &["test", "--offline", "--locked", "--workspace"])?;
     Ok(())
 }
 
 pub fn run(source: &Path, bench: bool) -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let dir = temp.path();
-    if dir.starts_with(source.canonicalize()?) {
-        return Err("temporary directory inside input".into());
+    let files = manifests(source)?;
+    let pristine = snapshot(source)?;
+    let root = pristine.path();
+    if manifests(root)? != files {
+        return Err("workspace changed during copy".into());
     }
-    copy_tree(source, dir)?;
-    let manifest = dir.join("Cargo.toml");
-    let doc = fs::read_to_string(&manifest)?.parse::<DocumentMut>()?;
-    if doc.contains_key("workspace") || !doc.contains_key("package") {
-        return Err("verification requires a standalone package".into());
-    }
-    let base = graph(dir, false)?;
-    validate(dir).map_err(|e| format!("baseline failed: {e}"))?;
+    let base = graph(root, root.join("Cargo.lock").exists())?;
+    let baseline = snapshot(root)?;
+    validate(baseline.path()).map_err(|e| format!("baseline failed: {e}"))?;
+    drop(baseline);
     println!("baseline passed ({} packages)", base.len());
-    let lock = dir.join("Cargo.lock");
-    let original = fs::read(&lock)?;
-    for (label, toml) in candidates(&doc) {
-        fs::write(&manifest, &toml)?;
-        fs::write(&lock, &original)?;
-        let next = match graph(dir, false) {
-            Ok(g) => g,
-            Err(e) => {
-                println!(
-                    "skip {label}: {}",
-                    e.to_string().lines().nth(1).unwrap_or("resolution failed")
-                );
+    let mut passed = 0;
+    let mut tried = 0;
+    for relative in files {
+        let doc = fs::read_to_string(root.join(&relative))?.parse::<DocumentMut>()?;
+        for (label, toml) in candidates(&doc) {
+            tried += 1;
+            let label = format!("{}: {label}", relative.display());
+            let trial = snapshot(root)?;
+            let dir = trial.path();
+            fs::write(dir.join(&relative), &toml)?;
+            let next = match graph(dir, false) {
+                Ok(g) => g,
+                Err(e) => {
+                    println!("skip {label}: {}", reason(&e.to_string()));
+                    continue;
+                }
+            };
+            if next.len() >= base.len() || !next.is_subset(&base) {
+                println!("no strict reduction: {label}");
                 continue;
             }
-        };
-        if next.len() >= base.len() {
-            println!("no reduction: {label}");
-            continue;
-        }
-        match validate(dir) {
-            Ok(()) => {
-                println!(
-                    "PASS {label}: {} -> {} packages; removed {}",
-                    base.len(),
-                    next.len(),
-                    base.difference(&next)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                if bench {
-                    benchmark(dir, &doc.to_string(), &toml, &original)?;
+            match validate(dir) {
+                Ok(()) => {
+                    passed += 1;
+                    println!(
+                        "PASS {label}: {} -> {} packages; removed {}",
+                        base.len(),
+                        next.len(),
+                        base.difference(&next)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    if bench {
+                        benchmark(root, &relative, &toml)?;
+                    }
                 }
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                println!(
-                    "reject {label}: {}",
-                    msg.lines()
-                        .find(|l| l.starts_with("error"))
-                        .unwrap_or("validation failed")
-                );
+                Err(e) => println!("reject {label}: {}", reason(&e.to_string())),
             }
         }
     }
+    println!("{passed} passing reductions from {tried} independent trials");
     Ok(())
 }
 
-fn benchmark(dir: &Path, base: &str, edit: &str, lock: &[u8]) -> Result<()> {
+fn reason(message: &str) -> &str {
+    message
+        .lines()
+        .find(|line| line.starts_with("error"))
+        .unwrap_or("Cargo validation failed")
+}
+
+fn benchmark(root: &Path, relative: &Path, edit: &str) -> Result<()> {
     use std::time::Instant;
     let mut samples = [vec![], vec![]];
     for round in 0..4 {
         for index in [round % 2, 1 - round % 2] {
-            fs::write(dir.join("Cargo.toml"), [base, edit][index])?;
-            fs::write(dir.join("Cargo.lock"), lock)?;
+            let copy = snapshot(root)?;
+            let dir = copy.path();
+            if index == 1 {
+                fs::write(dir.join(relative), edit)?;
+            }
             graph(dir, false)?;
-            let target = tempfile::tempdir()?;
-            let arg = target.path().to_str().ok_or("invalid target path")?;
             let start = Instant::now();
             cargo(
                 dir,
-                &[
-                    "test",
-                    "--no-run",
-                    "--offline",
-                    "--locked",
-                    "--target-dir",
-                    arg,
-                ],
+                &["test", "--workspace", "--no-run", "--offline", "--locked"],
             )?;
             samples[index].push(start.elapsed().as_secs_f64());
         }
