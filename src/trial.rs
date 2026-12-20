@@ -71,7 +71,7 @@ fn validate(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(source: &Path) -> Result<()> {
+pub fn run(source: &Path, bench: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     if dir.starts_with(source.canonicalize()?) {
@@ -89,7 +89,7 @@ pub fn run(source: &Path) -> Result<()> {
     let lock = dir.join("Cargo.lock");
     let original = fs::read(&lock)?;
     for (label, toml) in candidates(&doc) {
-        fs::write(&manifest, toml)?;
+        fs::write(&manifest, &toml)?;
         fs::write(&lock, &original)?;
         let next = match graph(dir, false) {
             Ok(g) => g,
@@ -106,15 +106,20 @@ pub fn run(source: &Path) -> Result<()> {
             continue;
         }
         match validate(dir) {
-            Ok(()) => println!(
-                "PASS {label}: {} -> {} packages; removed {}",
-                base.len(),
-                next.len(),
-                base.difference(&next)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Ok(()) => {
+                println!(
+                    "PASS {label}: {} -> {} packages; removed {}",
+                    base.len(),
+                    next.len(),
+                    base.difference(&next)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                if bench {
+                    benchmark(dir, &doc.to_string(), &toml, &original)?;
+                }
+            }
             Err(e) => {
                 let msg = e.to_string();
                 println!(
@@ -129,6 +134,42 @@ pub fn run(source: &Path) -> Result<()> {
     Ok(())
 }
 
+fn benchmark(dir: &Path, base: &str, edit: &str, lock: &[u8]) -> Result<()> {
+    use std::time::Instant;
+    let mut samples = [vec![], vec![]];
+    for round in 0..4 {
+        for index in [round % 2, 1 - round % 2] {
+            fs::write(dir.join("Cargo.toml"), [base, edit][index])?;
+            fs::write(dir.join("Cargo.lock"), lock)?;
+            graph(dir, false)?;
+            let target = tempfile::tempdir()?;
+            let arg = target.path().to_str().ok_or("invalid target path")?;
+            let start = Instant::now();
+            cargo(
+                dir,
+                &[
+                    "test",
+                    "--no-run",
+                    "--offline",
+                    "--locked",
+                    "--target-dir",
+                    arg,
+                ],
+            )?;
+            samples[index].push(start.elapsed().as_secs_f64());
+        }
+    }
+    let [mut before, mut after] = samples;
+    println!("clean test builds (seconds): {before:.3?} -> {after:.3?}");
+    fn median(data: &mut [f64]) -> f64 {
+        data.sort_by(f64::total_cmp);
+        (data[1] + data[2]) / 2.
+    }
+    let a = median(&mut before);
+    let b = median(&mut after);
+    println!("median: {a:.3}s -> {b:.3}s ({:+.1}%)", 100. * (b / a - 1.));
+    Ok(())
+}
 #[test]
 fn independent_edits() {
     let d="[dependencies]\na='1'\nb={version='2', optional=true}\nc={version='1',default-features=false}\n[dev-dependencies.d]\nversion='3'\nfeatures=['x']\n".parse().unwrap();

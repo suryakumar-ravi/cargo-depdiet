@@ -69,14 +69,15 @@ fn main() -> Result<()> {
     if args.peek().is_some_and(|s| s == "diet") {
         args.next();
     }
-    let verify = args.peek().is_some_and(|s| s == "--verify");
+    let bench = args.peek().is_some_and(|s| s == "--bench");
+    let verify = bench || args.peek().is_some_and(|s| s == "--verify");
     if verify {
         args.next();
     }
     let path = args.next().unwrap_or_else(|| ".".into());
     if path == "--help" {
         println!(
-            "cargo diet [--verify] [directory]   Report offline Cargo tree including dev dependencies"
+            "cargo diet [--verify|--bench] [directory]   Report offline Cargo tree including dev dependencies"
         );
         return Ok(());
     }
@@ -85,7 +86,7 @@ fn main() -> Result<()> {
         return Err("unexpected argument".into());
     }
     if verify {
-        return trial::run(dir);
+        return trial::run(dir, bench);
     }
     let packages = graph(dir, true)?;
     println!("{} active packages including root", packages.len());
