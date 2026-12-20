@@ -1,4 +1,5 @@
 use crate::{Result, cargo, graph};
+use serde_json::json;
 use std::{fs, path::Path};
 use toml_edit::{DocumentMut, InlineTable, Item, value};
 
@@ -57,7 +58,7 @@ fn validate(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(source: &Path, bench: bool) -> Result<()> {
+pub fn run(source: &Path, bench: bool, json: bool) -> Result<()> {
     let files = manifests(source)?;
     let pristine = snapshot(source)?;
     let root = pristine.path();
@@ -68,13 +69,25 @@ pub fn run(source: &Path, bench: bool) -> Result<()> {
     let baseline = snapshot(root)?;
     validate(baseline.path()).map_err(|e| format!("baseline failed: {e}"))?;
     drop(baseline);
-    println!("baseline passed ({} packages)", base.len());
+    if json {
+        println!("{}", json!({"event":"baseline","packages":base.len()}));
+    } else {
+        println!("baseline passed ({} packages)", base.len());
+    }
     let mut passed = 0;
     let mut tried = 0;
     for relative in files {
         let doc = fs::read_to_string(root.join(&relative))?.parse::<DocumentMut>()?;
         for (label, toml) in candidates(&doc) {
             tried += 1;
+            let emit = |status: &str, detail: serde_json::Value| {
+                if json {
+                    println!(
+                        "{}",
+                        json!({"event":"trial","manifest":relative,"edit":label,"status":status,"detail":detail})
+                    );
+                }
+            };
             let label = format!("{}: {label}", relative.display());
             let trial = snapshot(root)?;
             let dir = trial.path();
@@ -82,35 +95,54 @@ pub fn run(source: &Path, bench: bool) -> Result<()> {
             let next = match graph(dir, false) {
                 Ok(g) => g,
                 Err(e) => {
-                    println!("skip {label}: {}", reason(&e.to_string()));
+                    emit("skipped", json!(reason(&e.to_string())));
+                    if !json {
+                        println!("skip {label}: {}", reason(&e.to_string()));
+                    }
                     continue;
                 }
             };
             if next.len() >= base.len() || !next.is_subset(&base) {
-                println!("no strict reduction: {label}");
+                emit("unchanged_or_mixed", json!(next.len()));
+                if !json {
+                    println!("no strict reduction: {label}");
+                }
                 continue;
             }
             match validate(dir) {
                 Ok(()) => {
                     passed += 1;
-                    println!(
-                        "PASS {label}: {} -> {} packages; removed {}",
-                        base.len(),
-                        next.len(),
-                        base.difference(&next)
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
+                    let removed = base.difference(&next).cloned().collect::<Vec<_>>();
+                    emit("passed", json!({"remaining":next.len(),"removed":removed}));
+                    if !json {
+                        println!(
+                            "PASS {label}: {} -> {} packages; removed {}",
+                            base.len(),
+                            next.len(),
+                            removed.join(", ")
+                        );
+                    }
                     if bench {
-                        benchmark(root, &relative, &toml)?;
+                        benchmark(root, &relative, &toml, json, &label)?;
                     }
                 }
-                Err(e) => println!("reject {label}: {}", reason(&e.to_string())),
+                Err(e) => {
+                    emit("rejected", json!(reason(&e.to_string())));
+                    if !json {
+                        println!("reject {label}: {}", reason(&e.to_string()))
+                    }
+                }
             }
         }
     }
-    println!("{passed} passing reductions from {tried} independent trials");
+    if json {
+        println!(
+            "{}",
+            json!({"event":"summary","passed":passed,"tried":tried})
+        );
+    } else {
+        println!("{passed} passing reductions from {tried} independent trials");
+    }
     Ok(())
 }
 
@@ -121,7 +153,7 @@ fn reason(message: &str) -> &str {
         .unwrap_or("Cargo validation failed")
 }
 
-fn benchmark(root: &Path, relative: &Path, edit: &str) -> Result<()> {
+fn benchmark(root: &Path, relative: &Path, edit: &str, json: bool, label: &str) -> Result<()> {
     use std::time::Instant;
     let mut samples = [vec![], vec![]];
     for round in 0..4 {
@@ -141,14 +173,23 @@ fn benchmark(root: &Path, relative: &Path, edit: &str) -> Result<()> {
         }
     }
     let [mut before, mut after] = samples;
-    println!("clean test builds (seconds): {before:.3?} -> {after:.3?}");
+    if json {
+        println!(
+            "{}",
+            json!({"event":"benchmark","label":label,"before_seconds":before,"after_seconds":after})
+        );
+    } else {
+        println!("clean test builds (seconds): {before:.3?} -> {after:.3?}");
+    }
     fn median(data: &mut [f64]) -> f64 {
         data.sort_by(f64::total_cmp);
         (data[1] + data[2]) / 2.
     }
     let a = median(&mut before);
     let b = median(&mut after);
-    println!("median: {a:.3}s -> {b:.3}s ({:+.1}%)", 100. * (b / a - 1.));
+    if !json {
+        println!("median: {a:.3}s -> {b:.3}s ({:+.1}%)", 100. * (b / a - 1.));
+    }
     Ok(())
 }
 #[test]

@@ -119,3 +119,39 @@ fn refuses_symlinks() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("symbolic link"));
 }
+
+#[test]
+fn reports_version_and_rejects_conflicting_modes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let version = invoke(tmp.path(), &["depdiet", "--version"]);
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        concat!("cargo-depdiet ", env!("CARGO_PKG_VERSION"))
+    );
+    for flags in [
+        vec!["--bench", "--verify"],
+        vec!["--unknown"],
+        vec!["--verify", "--verify"],
+    ] {
+        assert!(!invoke(tmp.path(), &flags).status.success());
+    }
+}
+
+#[test]
+fn emits_parseable_json_lines() {
+    let t = tempfile::tempdir().unwrap();
+    package(t.path(), "demo", "", "");
+    let out = invoke(t.path(), &["depdiet", "--json", "--verify"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(lines[0]["event"], "baseline");
+    assert_eq!(lines[1]["tried"], 0);
+    assert_eq!(lines[1]["event"], "summary");
+}

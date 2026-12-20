@@ -1,5 +1,6 @@
 mod project;
 mod trial;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -49,10 +50,15 @@ fn graph(dir: &Path, locked: bool) -> Result<Graph> {
     let tree = cargo(dir, &args)?;
     let root = dir.canonicalize()?;
     let prefix = format!("({}", root.display());
+    let native = prefix.replace(r"(\\?\", "(");
     let packages: Graph = tree
         .lines()
         .filter(|s| s.contains(" v"))
-        .map(|s| s.trim_end_matches(" (*)").replace(&prefix, "(."))
+        .map(|s| {
+            s.trim_end_matches(" (*)")
+                .replace(&prefix, "(.")
+                .replace(&native, "(.")
+        })
         .collect();
     if packages.is_empty() {
         return Err("Cargo returned an empty package graph".into());
@@ -87,39 +93,71 @@ fn run() -> Result<()> {
     if args.peek().is_some_and(|s| s == "depdiet") {
         args.next();
     }
-    let bench = args.peek().is_some_and(|s| s == "--bench");
-    let verify = bench || args.peek().is_some_and(|s| s == "--verify");
-    if verify {
-        args.next();
-    }
-    let path = args.next().unwrap_or_else(|| ".".into());
-    if path == "--help" || path == "-h" {
-        println!(
-            "cargo depdiet [--verify|--bench] [directory]
+    let mut mode = None;
+    let mut path = None;
+    let mut json = false;
+    let mut literal = false;
+    for arg in args {
+        match arg.as_str() {
+            _ if literal => {}
+            "--" => {
+                literal = true;
+                continue;
+            }
+            "-V" | "--version" => {
+                println!("cargo-depdiet {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--json" => {
+                json = true;
+                continue;
+            }
+            "--verify" | "--bench" => {
+                if mode.replace(arg).is_some() {
+                    return Err("choose one of --verify or --bench".into());
+                }
+                continue;
+            }
+            "-h" | "--help" => {
+                println!(
+                    "cargo depdiet [--verify | --bench] [--json] [--] [directory]
 
-Default    Count packages and duplicate versions in the locked host graph.
+Default    Count packages and duplicate versions in the locked workspace graph.
 --verify   Check targets and run tests for edits that shrink the graph.
 --bench    Also time four pairs of clean test builds per passing edit.
+--json     Emit one JSON object per line.
+-V         Print version.
 
-Run cargo fetch in the target project first. Use only trusted projects.
-Trials execute project code in a temporary copy. Review feature changes manually."
-        );
-        return Ok(());
+Run cargo fetch in the project first. Use only trusted projects.
+Trials execute project code in temporary copies. Review feature changes manually."
+                );
+                return Ok(());
+            }
+            s if s.starts_with('-') => {
+                return Err(format!("unknown option {arg}, see --help").into());
+            }
+            _ => {}
+        }
+        if path.replace(arg).is_some() {
+            return Err("expected one project directory".into());
+        }
     }
-    if path.starts_with('-') {
-        return Err(format!("unknown option {path}, see --help").into());
-    }
+    let path = path.unwrap_or_else(|| ".".into());
     let dir = Path::new(&path);
     if !dir.join("Cargo.toml").is_file() {
         return Err(format!("no Cargo.toml in {path}").into());
     }
-    if args.next().is_some() {
-        return Err("unexpected argument".into());
-    }
-    if verify {
-        return trial::run(dir, bench);
+    if let Some(mode) = mode {
+        return trial::run(dir, mode == "--bench", json);
     }
     let packages = graph(dir, true)?;
+    if json {
+        println!(
+            "{}",
+            json!({"event":"graph","packages":packages,"duplicates":duplicates(&packages)})
+        );
+        return Ok(());
+    }
     println!(
         "{} active packages including workspace members",
         packages.len()
