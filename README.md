@@ -1,5 +1,7 @@
 # DepDiet
 
+[View cargo-depdiet on crates.io](https://crates.io/crates/cargo-depdiet)
+
 Find smaller Rust dependency graphs and measure how they affect clean test builds. DepDiet tries one manifest edit at a time in temporary copies of a standalone package or Cargo workspace. It leaves the original manifests and lockfile alone.
 
 ## Quick start
