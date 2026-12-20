@@ -13,4 +13,4 @@ curl -fsSL "https://static.crates.io/crates/$1/$name.crate" -o "$tmp/archive.cra
 tar -xf "$tmp/archive.crate" -C "$tmp"
 cp "experiments/$name.lock" "$tmp/$name/Cargo.lock"
 cargo fetch --locked --manifest-path "$tmp/$name/Cargo.toml" --target "$(rustc -vV | sed -n 's/^host: //p')"
-target/debug/cargo-diet "${2:---verify}" "$tmp/$name"
+target/debug/cargo-depdiet "${2:---verify}" "$tmp/$name"

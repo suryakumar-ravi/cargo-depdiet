@@ -1,6 +1,6 @@
-# cargo-diet
+# DepDiet
 
-Find single dependency changes that shrink a Rust project's build graph and survive its checks. This is a local prototype. The published crate of the same name is a different tool. Publishing is disabled here.
+Run `cargo depdiet` to find dependency changes that shrink a Rust project’s build graph and pass its checks. Publishing is disabled for this prototype.
 
 ## Run
 
@@ -11,9 +11,9 @@ cargo build --locked
 export PATH="$PWD/target/debug:$PATH"
 cd /path/to/trusted/project
 cargo fetch
-cargo diet
-cargo diet --verify
-cargo diet --bench
+cargo depdiet
+cargo depdiet --verify
+cargo depdiet --bench
 ```
 
 The default report uses the locked, offline Cargo tree. It counts distinct package lines, including the root, build dependencies and dev dependencies on the current host. It groups duplicate versions by package name. Run `cargo fetch` first to resolve missing dependencies and generate a lockfile if needed.

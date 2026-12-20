@@ -23,8 +23,8 @@ fn verifies_edits_without_writing_to_input() {
         "pub fn call(){needed::run()}",
     );
     let before = fs::read(dir.join("Cargo.toml")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cargo-diet"))
-        .args(["diet", "--verify"])
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-depdiet"))
+        .args(["depdiet", "--verify"])
         .arg(dir)
         .output()
         .unwrap();

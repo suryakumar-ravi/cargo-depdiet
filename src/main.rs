@@ -66,14 +66,14 @@ fn duplicates(packages: &Graph) -> BTreeMap<&str, BTreeSet<&str>> {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("cargo-diet: {e}");
+        eprintln!("cargo-depdiet: {e}");
         std::process::exit(1)
     }
 }
 
 fn run() -> Result<()> {
     let mut args = env::args().skip(1).peekable();
-    if args.peek().is_some_and(|s| s == "diet") {
+    if args.peek().is_some_and(|s| s == "depdiet") {
         args.next();
     }
     let bench = args.peek().is_some_and(|s| s == "--bench");
@@ -84,7 +84,7 @@ fn run() -> Result<()> {
     let path = args.next().unwrap_or_else(|| ".".into());
     if path == "--help" || path == "-h" {
         println!(
-            "cargo diet [--verify|--bench] [directory]
+            "cargo depdiet [--verify|--bench] [directory]
 
 Default    Count packages and duplicate versions in the locked host graph.
 --verify   Check targets and run tests for edits that shrink the graph.
