@@ -49,21 +49,40 @@ fn graph(dir: &Path, locked: bool) -> Result<Graph> {
     }
     let tree = cargo(dir, &args)?;
     let root = dir.canonicalize()?;
-    let prefix = format!("({}", root.display());
-    let native = prefix.replace(r"(\\?\", "(");
     let packages: Graph = tree
         .lines()
         .filter(|s| s.contains(" v"))
-        .map(|s| {
-            s.trim_end_matches(" (*)")
-                .replace(&prefix, "(.")
-                .replace(&native, "(.")
-        })
+        .map(|s| package_key(s, &root))
         .collect();
     if packages.is_empty() {
         return Err("Cargo returned an empty package graph".into());
     }
     Ok(packages)
+}
+
+// Compare filesystem identities rather than display strings. On Windows the
+// temp path may contain a DOS short name or a verbatim path prefix.
+fn package_key(line: &str, root: &Path) -> String {
+    let entry = line.trim_end_matches(" (*)");
+    if let Some((id, location)) = entry.strip_suffix(')').and_then(|s| s.split_once(" (")) {
+        let path = Path::new(location);
+        if path.is_absolute()
+            && let Ok(full) = path.canonicalize()
+            && let Ok(relative) = full.strip_prefix(root)
+        {
+            if relative.as_os_str().is_empty() {
+                return format!("{id} (.)");
+            }
+            return format!(
+                "{id} (./{})",
+                relative
+                    .display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
+            );
+        }
+    }
+    entry.to_owned()
 }
 
 fn duplicates(packages: &Graph) -> BTreeMap<&str, BTreeSet<&str>> {
@@ -179,4 +198,16 @@ fn groups_versions_by_name() {
     let d = duplicates(&g);
     assert_eq!(d.len(), 1);
     assert_eq!(d["a"].len(), 2);
+}
+
+#[test]
+fn package_keys_use_relative_paths_and_preserve_other_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let nested = tmp.path().join("a (local)");
+    std::fs::create_dir(&nested).unwrap();
+    let line = format!("demo v1.0.0 ({}) (*)", nested.display());
+    assert_eq!(package_key(&line, &root), "demo v1.0.0 (./a (local))");
+    let git = "demo v1.0.0 (https://example.org/repo#12345678)";
+    assert_eq!(package_key(git, &root), git);
 }
